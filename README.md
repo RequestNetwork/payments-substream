@@ -5,7 +5,7 @@ Substreams modules for indexing Request Network ERC20FeeProxy payment events acr
 ## Prerequisites
 
 - [Rust](https://rustup.rs/) with `wasm32-unknown-unknown` target
-- [Substreams CLI](https://substreams.streamingfast.io/getting-started/installing-the-cli)
+- [Substreams CLI](https://docs.substreams.dev/how-to-guides/installing-the-cli)
 - [Docker](https://docs.docker.com/get-docker/) and Docker Compose
 - [Buf CLI](https://buf.build/product/cli) (for protobuf generation)
 - [Streamingfast API Token](https://app.streamingfast.io/)

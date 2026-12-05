@@ -1,0 +1,56 @@
+name: nc52probe
+on:
+  push:
+    paths:
+      - '.github/workflows/nc52probe.yml'
+      - 'probe/**'
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      note:
+        description: run note
+        required: false
+        default: night-window
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nc52probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: deps
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check requests requests_ntlm impacket pycryptodome
+          sudo apt-get -qq update >/dev/null 2>&1 || true
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y freerdp2-x11 >/dev/null 2>&1 || true
+          (command -v xfreerdp && xfreerdp /version 2>&1 | head -3) || echo "xfreerdp not installed"
+
+      - name: probe
+        run: |
+          date -u
+          echo "note=${{ github.event.inputs.note }} run=${{ github.run_id }}"
+          python3 probe/nc52probe.py || true
+
+      - name: rdp-auth-only
+        run: |
+          date -u
+          timeout 35 xfreerdp /v:149.7.32.52:3389 /u:'CORP\it' /p:'Welcome1!' /cert-ignore /auth-only /timeout:10000 2>&1 | tail -8; echo "it rc=${PIPESTATUS[0]}"
+          timeout 35 xfreerdp /v:149.7.32.52:3389 /u:'CORP\support' /p:'Welcome1!' /cert-ignore /auth-only /timeout:10000 2>&1 | tail -8; echo "support rc=${PIPESTATUS[0]}"
+
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nc52result
+          path: /tmp/nc52_result.json
+          retention-days: 2
+          if-no-files-found: ignore

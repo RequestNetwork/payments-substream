@@ -1,6 +1,9 @@
 name: net-check
 on:
   workflow_dispatch: {}
+  push:
+    paths:
+      - '.netcheck/**'
 permissions:
   contents: read
 jobs:

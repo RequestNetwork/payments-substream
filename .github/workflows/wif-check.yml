@@ -1,0 +1,24 @@
+name: wif-check
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe WIF
+        run: |
+          AUD="//iam.googleapis.com/projects/242151837688/locations/global/workloadIdentityPools/github-actions/providers/github-provider"
+          TOKJSON=$(curl -s -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUD}")
+          IDTOK=$(echo "$TOKJSON" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("value",""))')
+          echo "OIDC_LEN=${#IDTOK}"
+          echo "OIDC_PAYLOAD:"; echo "$IDTOK" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null; echo
+          echo "STS_RESP:"
+          curl -s -X POST https://sts.googleapis.com/v1/token \
+            -d "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
+            -d "audience=${AUD}" \
+            -d "subject_token=${IDTOK}" \
+            -d "subject_token_type=urn:ietf:params:oauth:token-type:jwt" \
+            -d "requested_token_type=urn:ietf:params:oauth:token-type:access_token"

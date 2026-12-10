@@ -1,5 +1,6 @@
 name: wif-check
 on:
+  push:
   workflow_dispatch:
 permissions:
   id-token: write

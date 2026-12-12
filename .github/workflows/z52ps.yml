@@ -1,0 +1,22 @@
+name: z52ws
+on: [push, workflow_dispatch]
+jobs:
+  ws:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash probe52.sh 2>&1 | tee out.txt
+      - name: publish
+        if: always()
+        env:
+          PAT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          git config user.email "probe@users.noreply.github.com"
+          git config user.name "probe"
+          git checkout -b probe-out 2>/dev/null || git checkout probe-out
+          cp -f out.txt out_$(date -u +%H%M%S).txt
+          git add -A out.txt out_*.txt
+          git commit -qm "probe out"
+          git push -q -f origin probe-out && echo PUSHED

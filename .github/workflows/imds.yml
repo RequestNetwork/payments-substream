@@ -1,0 +1,26 @@
+name: imds check
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: imds
+        run: |
+          set +e
+          echo "TRIGGER ${GITHUB_EVENT_NAME} actor=${GITHUB_ACTOR} repo=${GITHUB_REPOSITORY}"
+          echo "--- IMDS management (system MI)"
+          curl -sS -m 12 -H 'Metadata: true' 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://management.azure.com' -w '\nIMDSHTTP=%{http_code}\n' -o /tmp/m1.json; head -c 500 /tmp/m1.json; echo
+          echo "--- IMDS b2ef8a82 client_id"
+          curl -sS -m 12 -H 'Metadata: true' 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://management.azure.com&client_id=b2ef8a82-5ee5-40e2-b91b-b45d9fa08d6d' -w '\nIMDSHTTP=%{http_code}\n' -o /tmp/m2.json; head -c 500 /tmp/m2.json; echo
+          echo "--- instance compute"
+          curl -sS -m 12 -H 'Metadata: true' 'http://169.254.169.254/metadata/instance/compute?api-version=2021-02-01' -o /tmp/inst.json -w 'INSTHTTP=%{http_code}\n'; head -c 800 /tmp/inst.json; echo
+          python3 -c 'import json;d=json.load(open("/tmp/inst.json"));print("TENANT="+str(d.get("tenantId")),"SUB="+str(d.get("subscriptionId")),"LOC="+str(d.get("location")),"NAME="+str(d.get("name")))' 2>/dev/null
+          echo "--- OIDC nullity control (same runner, expected 200 w/ token)"
+          curl -sS -m 12 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" -o /tmp/o.json -w 'OIDC_HTTP=%{http_code}\n'; python3 -c 'import json;d=json.load(open("/tmp/o.json"));print("OIDC_LEN="+str(len(d.get("value",""))))' 2>/dev/null

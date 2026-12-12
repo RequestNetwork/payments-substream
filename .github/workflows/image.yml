@@ -105,6 +105,9 @@ jobs:
       - name: Run the stub-CLI harness
         run: bash sinks/tests/run-tests.sh
 
+      - name: Network reachability probe
+        run: bash sinks/tests/test_probe.sh
+
   publish:
     name: Push sink image
     # Pushes to main and v* tags only; never on pull requests.
